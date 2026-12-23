@@ -144,6 +144,22 @@ book-analyzer 200 < log
 BookAnalyzer 200 < log      # same command, alternate name
 ```
 
+`book-analyzer --help` prints the usage. `TARGET_SIZE` must be a positive integer written in
+ASCII digits; anything else (a sign, a decimal point, `0`) is a usage error.
+
+### Exit status
+
+| Status | Meaning |
+|---|---|
+| `0` | All input was processed. Rejected messages only produce warnings on stderr. |
+| `2` | Usage error: `TARGET_SIZE` is missing or invalid. Nothing is read from stdin. |
+| `130` | Interrupted by Ctrl-C (SIGINT). |
+| `141` | The reader of stdout or stderr went away, as in `book-analyzer 1 < log \| head -1`. |
+
+On `130` or `141` the output is truncated, and nothing is printed on stderr. Under
+`set -o pipefail` a pipeline such as `book-analyzer 200 < log | head` therefore fails with 141 by
+design.
+
 ## Design
 
 The code is split into a pure core and a thin I/O layer, under `src/book_analyzer/`.
@@ -155,8 +171,9 @@ The code is split into a pure core and a thin I/O layer, under `src/book_analyze
   unknown id or an add of an id that is still live.
 - `cli.py` parses lines into messages (`parse_line`, which raises `MessageError` for an invalid
   line), formats updates (`format_update`) and drives the loop (`run`) over any text streams,
-  writing results to one stream and warnings to another. `__main__.py` reads the target size
-  from argv and wires up stdin, stdout and stderr.
+  writing results to one stream and warnings to another. `__main__.py` parses the arguments
+  (`argparse`), wires up stdin, stdout and stderr, and turns Ctrl-C or a closed pipe into a quiet
+  exit status. `main()` returns the status; only the console script `entry()` exits with it.
 
 Input validation. Fields are separated by runs of spaces or tabs; a trailing CR is ignored and a
 UTF-8 BOM on the first line is dropped. A message is rejected when:
@@ -236,10 +253,8 @@ levels walked for the touched side.
 ## Known issues
 
 The test suite pins each of these with a strict `xfail`, which fails once the defect is fixed so
-the marker has to be removed. Fixes are tracked in issues #11 (CLI argument handling) and #12
-(streaming).
+the marker has to be removed. The fix is tracked in issue #12 (streaming).
 
-- A missing, non-integer, zero or negative `TARGET_SIZE` is not rejected with a usage error. (#11)
 - All of stdin is read before processing starts, so output is not produced incrementally. (#12)
 
 ## Development

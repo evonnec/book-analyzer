@@ -21,25 +21,26 @@ ROOT = Path(__file__).resolve().parents[2]
 ONE_ORDER = "1 A a S 1.00 5\n"
 
 
-def usage_error(args: list[str], why: str) -> object:
-    return pytest.param(args, marks=xfail("#11", why), id="-".join(args) or "no-args")
+# A usage error, not a traceback (#11). int() alone would accept several of these.
+BAD_ARGUMENTS = {
+    "missing": [],
+    "empty": [""],
+    "letters": ["abc"],
+    "decimal": ["1.5"],
+    "zero": ["0"],
+    "negative": ["-5"],
+    "plus sign": ["+5"],
+    "underscore": ["5_0"],
+    "leading space": [" 5"],
+    "non-ASCII digit": [chr(0x665)],
+    "two targets": ["1", "2"],
+    "unknown option": ["--fast", "1"],
+}
 
 
 class TestArgumentMatrix:
     @pytest.mark.parametrize(
-        "args",
-        [
-            usage_error([], "a missing TARGET_SIZE is an IndexError traceback"),
-            usage_error(["abc"], "a non-integer TARGET_SIZE is a ValueError traceback"),
-            usage_error(["1.5"], "a non-integer TARGET_SIZE is a ValueError traceback"),
-            usage_error(["0"], "a zero TARGET_SIZE is accepted"),
-            usage_error(["-5"], "a negative TARGET_SIZE is accepted"),
-            usage_error(["+5"], "int() accepts a plus sign"),
-            usage_error(["5_0"], "int() accepts underscores"),
-            usage_error([" 5"], "int() accepts whitespace"),
-            usage_error([""], "an empty TARGET_SIZE is a ValueError traceback"),
-            usage_error([chr(0x665)], "int() accepts non-ASCII digits"),
-        ],
+        "args", [pytest.param(args, id=name) for name, args in BAD_ARGUMENTS.items()]
     )
     def test_bad_target_size_is_a_usage_error(self, args: list[str]) -> None:
         result = run_subprocess(args, ONE_ORDER)
@@ -55,7 +56,6 @@ class TestArgumentMatrix:
         result = run_subprocess(args, ONE_ORDER)
         assert (result.returncode, result.stdout, result.stderr) == (0, stdout, "")
 
-    @xfail("#11", "there is no --help")
     def test_help_exits_zero_with_usage_on_stdout(self) -> None:
         result = run_subprocess(["--help"])
         assert result.returncode == 0
@@ -77,7 +77,6 @@ def long_log(pairs: int) -> str:
 
 
 class TestQuietShutdown:
-    @xfail("#11", "a closed stdout pipe gives a BrokenPipeError traceback and exit status 120")
     @pytest.mark.skipif(sys.platform == "win32", reason="POSIX pipe semantics")
     def test_closed_stdout_pipe_is_quiet(self) -> None:
         """Like `book-analyzer 1 < log | head -1` after the reader has gone away."""
@@ -103,7 +102,26 @@ class TestQuietShutdown:
         # 141 = 128 + SIGPIPE, as #11 asks; dying of SIGPIPE looks the same to a shell.
         assert completed.returncode in (141, -signal.SIGPIPE)
 
-    @xfail("#11", "Ctrl-C prints a KeyboardInterrupt traceback")
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX pipe semantics")
+    def test_closed_stderr_pipe_is_quiet(self) -> None:
+        """Warnings to a reader that has gone away (`2> >(head -c1)`): exit 141, not 120."""
+        read_end, write_end = os.pipe()
+        os.close(read_end)
+        try:
+            completed = subprocess.run(
+                [sys.executable, "-m", "book_analyzer", "1"],
+                input=("bad\n" * 3000 + "1 A a S 1.00 1\n").encode(),
+                stdout=subprocess.PIPE,
+                stderr=write_end,
+                env=child_env(),
+                timeout=60,
+                check=False,
+            )
+        finally:
+            os.close(write_end)
+        assert completed.returncode in (141, -signal.SIGPIPE)
+        assert completed.stdout == b""
+
     @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
     def test_sigint_is_quiet(self) -> None:
         # A launcher imports the package first and announces readiness, so the signal cannot
