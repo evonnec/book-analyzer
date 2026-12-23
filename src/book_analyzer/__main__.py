@@ -41,6 +41,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=target_size,
         help="number of shares to price, a positive integer",
     )
+    parser.add_argument(
+        "--line-buffered",
+        action="store_true",
+        help="write each result line as soon as it is known, for a live feed "
+        "(by default results are buffered, which is faster)",
+    )
     return parser
 
 
@@ -53,6 +59,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if isinstance(sys.stdin, io.TextIOWrapper):
         # Undecodable bytes become per-line warnings instead of aborting the run.
         sys.stdin.reconfigure(errors="surrogateescape")
+    if args.line_buffered and isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(line_buffering=True)
     try:
         run(
             input_file=sys.stdin,

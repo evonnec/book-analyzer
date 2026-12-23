@@ -62,17 +62,27 @@ class TestMainInProcess:
         assert main() == EXIT_OK
         assert stdout.getvalue() == "1 B 3.00\n"
 
+    @pytest.mark.parametrize(("flag", "line_buffering"), [([], False), (["--line-buffered"], True)])
+    def test_line_buffered(
+        self, monkeypatch: pytest.MonkeyPatch, flag: list[str], line_buffering: bool
+    ) -> None:
+        stdout = TextIOWrapper(BytesIO(), encoding="utf-8")
+        monkeypatch.setattr(sys, "stdin", stdin_of(""))
+        monkeypatch.setattr(sys, "stdout", stdout)
+        assert main([*flag, "1"]) == EXIT_OK
+        assert stdout.line_buffering is line_buffering
+
     def test_usage_error(self, capsys: pytest.CaptureFixture[str]) -> None:
         assert main(["0"]) == EXIT_USAGE
         out, err = capsys.readouterr()
         assert out == ""
-        assert err.startswith("usage: book-analyzer [-h] TARGET_SIZE\n")
+        assert err.startswith("usage: book-analyzer [-h] [--line-buffered] TARGET_SIZE\n")
         assert "must be a positive integer, not '0'" in err
 
     def test_help(self, capsys: pytest.CaptureFixture[str]) -> None:
         assert main(["--help"]) == EXIT_OK
         out, err = capsys.readouterr()
-        assert out.startswith("usage: book-analyzer [-h] TARGET_SIZE\n")
+        assert out.startswith("usage: book-analyzer [-h] [--line-buffered] TARGET_SIZE\n")
         assert err == ""
 
     def test_interrupt(self, monkeypatch: pytest.MonkeyPatch) -> None:

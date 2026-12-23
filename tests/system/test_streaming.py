@@ -3,13 +3,11 @@
 import sys
 
 import pytest
-from system_cases import xfail
 from system_run import Child
 
 TIMEOUT = 15.0
 
 
-@xfail("#12", "stdin is read to EOF first, and stdout is block-buffered")
 @pytest.mark.skipif(sys.platform == "win32", reason="select() on pipes is POSIX only")
 def test_results_arrive_before_stdin_is_closed() -> None:
     """With `--line-buffered`, one message in gives one result line out, with stdin still open."""

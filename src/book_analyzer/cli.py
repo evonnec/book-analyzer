@@ -94,7 +94,7 @@ def format_update(update: Update) -> str:
 def run(input_file: TextIO, output_file: TextIO, error_file: TextIO, target_size: int) -> None:
     """Process input_file: changed totals go to output_file, warnings to error_file."""
     book = Book(target_size=target_size)
-    for line_number, line in enumerate(input_file.readlines(), start=1):
+    for line_number, line in enumerate(input_file, start=1):  # one line at a time (#12)
         text = line.removeprefix(_BOM) if line_number == 1 else line
         try:
             updates = book.apply(parse_line(text))

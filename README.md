@@ -144,6 +144,13 @@ book-analyzer 200 < log
 BookAnalyzer 200 < log      # same command, alternate name
 ```
 
+Results are buffered, which is fastest for a file or a batch pipeline. For a live feed add
+`--line-buffered`, which writes each result line as soon as it is known:
+
+```sh
+feed | book-analyzer --line-buffered 200 | consumer
+```
+
 `book-analyzer --help` prints the usage. `TARGET_SIZE` must be a positive integer written in
 ASCII digits; anything else (a sign, a decimal point, `0`) is a usage error.
 
@@ -246,16 +253,18 @@ same at every target size, so they dominate.
 **How does it scale with the number of orders?** Each message calls `get_expense` and `get_income`
 twice, before and after the change. That is four full sorts of a side per message, so a message
 costs O(n log n) in the number of resting orders n, and a log of m messages costs O(m n log n).
-Memory is O(n), but the whole input is currently read before processing starts (#12). With a
+Memory is O(n) in resting orders: input is read one line at a time, so it does not grow with the
+length of the log (#12). With a
 price-level book (#10) a message would cost O(log L) to find its level among L levels, plus the
 levels walked for the touched side.
 
 ## Known issues
 
 The test suite pins each of these with a strict `xfail`, which fails once the defect is fixed so
-the marker has to be removed. The fix is tracked in issue #12 (streaming).
+the marker has to be removed.
 
-- All of stdin is read before processing starts, so output is not produced incrementally. (#12)
+- Each message sorts a side of the book four times, so it costs O(n log n) in resting orders. (#10)
+- Rejected messages are not counted, and there is no strict exit status for them. (#14)
 
 ## Development
 

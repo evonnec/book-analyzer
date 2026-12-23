@@ -300,9 +300,6 @@ class LazyInput:
 
 
 class TestStreaming:
-    @pytest.mark.xfail(
-        strict=True, reason="#12: stdin is consumed with readlines() before any output is written"
-    )
     def test_output_is_written_before_input_is_exhausted(self) -> None:
         output = StringIO()
         lazy = LazyInput(["1 A a S 1.00 1\n", "2 A b S 0.50 1\n", "3 A c S 0.25 1\n"], output)
