@@ -107,3 +107,14 @@ def test_undecodable_bytes_are_a_warning_not_a_crash() -> None:
     assert len(result.warning_lines) == 1
     assert mentions_line(result.warning_lines[0], 2)
     assert "Traceback" not in result.stderr
+
+
+def test_too_many_digits_under_a_lowered_limit() -> None:
+    """The limit comes from the environment (as low as 640), so the run must not depend on it."""
+    log = f"1 A a S 1.00 5\n2 A b S 1.00 {'1' * 700}\n3 A c S 0.50 5\n"
+    result = run_subprocess(["1"], log, env={"PYTHONINTMAXSTRDIGITS": "640"})
+    assert result.returncode == 0
+    assert result.stdout == "1 B 1.00\n3 B 0.50\n"
+    assert len(result.warning_lines) == 1
+    assert mentions_line(result.warning_lines[0], 2)
+    assert "Traceback" not in result.stderr

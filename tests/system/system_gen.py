@@ -6,6 +6,7 @@ positions and reports where they are.
 """
 
 import random
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -131,6 +132,9 @@ class Context:
 
 ARABIC_INDIC_12 = chr(0x661) + chr(0x662)
 FULLWIDTH_12 = chr(0xFF11) + chr(0xFF12)
+NBSP, EM_SPACE, FORM_FEED = chr(0xA0), chr(0x2003), chr(0x0C)  # whitespace, but not a separator
+# One digit more than Python converts to an int (#24). Tests assume the default limit (4300).
+TOO_MANY_DIGITS = "1" * (sys.get_int_max_str_digits() + 1)
 
 BadFactory = Callable[[Context], str | None]
 
@@ -171,10 +175,17 @@ BAD_LINE_CLASSES: dict[str, BadFactory] = {
     "fractional size": lambda c: f"{c.timestamp} A bad24 S 1.00 1.5",
     "non-ASCII digit in size": lambda c: f"{c.timestamp} A bad25 S 1.00 {ARABIC_INDIC_12}",
     "non-ASCII digit in timestamp": lambda c: f"{FULLWIDTH_12} A bad26 S 1.00 1",
+    "too many digits in add size": lambda c: f"{c.timestamp} A bad27 S 1.00 {TOO_MANY_DIGITS}",
+    "too many digits in reduce size": lambda c: _reduce_live(c, TOO_MANY_DIGITS),
+    "too many digits in price": lambda c: f"{c.timestamp} A bad28 S {TOO_MANY_DIGITS}.00 1",
+    "no-break space between fields": lambda c: f"{c.timestamp} A bad29{NBSP}S 1.00 1",
+    "no-break space inside an id": lambda c: f"{c.timestamp} A bad{NBSP}30 S 1.00 1",
+    "em space between fields": lambda c: f"{c.timestamp} A bad31 S{EM_SPACE}1.00 1",
+    "form feed between fields": lambda c: f"{c.timestamp} R{FORM_FEED}bad32 1",
 }
 
 
-def _reduce_live(context: Context, size: int) -> str | None:
+def _reduce_live(context: Context, size: int | str) -> str | None:
     if not context.live:
         return None
     return f"{context.timestamp} R {next(iter(context.live))} {size}"

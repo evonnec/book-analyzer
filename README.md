@@ -161,9 +161,13 @@ The code is split into a pure core and a thin I/O layer, under `src/book_analyze
 Input validation. Fields are separated by runs of spaces or tabs; a trailing CR is ignored and a
 UTF-8 BOM on the first line is dropped. A message is rejected when:
 
+- it contains any other whitespace character, such as a no-break space, a form feed or a CR
+  that is not at the end of the line;
 - the type is not `A` with exactly six fields or `R` with exactly four;
 - the timestamp is not ASCII digits, the side is not `B` or `S`, the size is not a positive
   ASCII integer, or the price is not a positive price in the grammar below;
+- a size, or the whole-number part of a price, has more digits than Python converts to an integer
+  (`sys.get_int_max_str_digits()`, 4,300 unless the environment changes it);
 - a reduce names an id that is not live, or an add reuses an id that is still live.
 
 Accepted as valid: a reduce by at least the remaining size (it removes the order), reusing an id
