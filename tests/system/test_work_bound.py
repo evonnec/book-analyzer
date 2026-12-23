@@ -21,7 +21,6 @@ from types import BuiltinFunctionType, FunctionType, ModuleType
 from typing import Any
 
 import pytest
-from system_cases import xfail
 from system_gen import generate_market
 
 from book_analyzer import Book
@@ -101,6 +100,5 @@ def test_work_per_message_is_bounded_by_live_orders(replay: Replay) -> None:
     assert replay.sorted_elements <= WORK_FACTOR * MESSAGES * replay.max_live
 
 
-@xfail("#10", "every message recomputes both sides, twice (4 sorts per message)")
 def test_only_the_touched_side_is_recomputed(replay: Replay) -> None:
     assert replay.sort_calls <= 2 * MESSAGES
