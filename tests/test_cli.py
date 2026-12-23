@@ -5,6 +5,7 @@ Prices and totals go through `price` and `shown` and the run loop through `run_i
 #9 (`MessageError`, an error stream for `run`).
 """
 
+import sys
 from collections.abc import Iterator
 from io import StringIO
 from typing import TextIO, cast
@@ -13,7 +14,7 @@ import pytest
 from system_api import call_run, price, rejects, shown
 from system_run import CliResult, run_in_process
 
-from book_analyzer import AddMessage, ReduceMessage, Side, Update
+from book_analyzer import AddMessage, MessageError, ReduceMessage, Side, Update
 from book_analyzer.cli import format_update, parse_line, parse_price
 
 
@@ -58,6 +59,27 @@ class TestParseLine:
     def test_leading_whitespace_is_ignored(self) -> None:
         assert parse_line("  5 R b 7") == ReduceMessage("5", "b", 7)
 
+    def test_runs_of_spaces_and_tabs_separate_fields(self) -> None:
+        assert parse_line("5\tR  b \t 7") == ReduceMessage("5", "b", 7)
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "5 R\u00a0b 7",  # no-break space between fields
+            "5 R b\u00a07",
+            "5 A b\u00a0c S 1.5 7",  # inside an id: str.split() would make it 7 fields
+            "5 R b\u20037",  # em space
+            "5 R b\x0c7",  # form feed
+            "5 R b\x0b7",  # vertical tab
+            "5 R b\x1f7",  # unit separator
+            "5 R b\r7",  # a CR inside the line, not at its end
+            "5 R b 7\u3000",  # ideographic space, even at the end
+        ],
+    )
+    def test_other_whitespace_is_invalid(self, line: str) -> None:
+        with pytest.raises(MessageError, match="separated by spaces or tabs"):
+            parse_line(line)
+
     @pytest.mark.parametrize("line", ["", "\n", "   ", "\r\n"])
     def test_blank_line_is_invalid(self, line: str) -> None:
         assert rejects(line)
@@ -84,6 +106,25 @@ class TestParseLine:
     )
     def test_malformed_content_is_invalid(self, line: str) -> None:
         assert rejects(line)
+
+
+class TestTooManyDigits:
+    """A number longer than Python converts to an int is a bad message, not a crash (#24)."""
+
+    LIMIT = sys.get_int_max_str_digits()
+
+    @pytest.mark.parametrize(
+        "template", ["1 A a S 1.00 {}", "1 R a {}", "1 A a S {}.00 1", "1 A a S {} 1"]
+    )
+    def test_is_invalid(self, template: str) -> None:
+        with pytest.raises(MessageError, match="too many digits"):
+            parse_line(template.format("1" * (self.LIMIT + 1)))
+
+    def test_at_the_limit_is_valid(self) -> None:
+        digits = "1" * self.LIMIT
+        assert parse_line(f"1 A a S 1.00 {digits}") == AddMessage(
+            "1", "a", Side.SELL, price("1.00"), int(digits)
+        )
 
 
 class TestFormatUpdate:

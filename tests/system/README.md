@@ -11,8 +11,9 @@ independent oracle. It runs the program two ways: in a real subprocess
   messages in bursts at one timestamp, most reduces remove the order, ids re-used after removal
   (often on the other side), ties at one price, occasional sweeps and big orders;
   `over_reduce_rate` adds reduces larger than the order). `inject_errors` inserts one line of
-  every class in `BAD_LINE_CLASSES` (about 35: bad field counts, bad numbers, unknown side or
+  every class in `BAD_LINE_CLASSES` (about 40: bad field counts, bad numbers, unknown side or
   type, zero or negative sizes and prices, `nan`/`inf`, `+1`, `1_0`, non-ASCII digits,
+  numbers with more digits than Python converts, whitespace other than spaces and tabs,
   duplicate live ids, reduces of unknown or removed ids, ...) at known positions.
 - `system_oracle.py`: a brute-force reference of the specification with exact `Decimal` money
   (unbounded precision, `Inexact` trapped), half-up rounding, the warn-and-skip policy, and "a

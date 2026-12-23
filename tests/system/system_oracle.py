@@ -6,6 +6,9 @@ grammar before it touches any state. It is deliberately slow and obviously corre
 
 Policy implemented (the one the error-handling issue proposes):
   * fields are separated by runs of spaces or tabs; a trailing CR and a BOM on line 1 are ignored;
+  * any other whitespace (a non-breaking space, a form feed, ...) rejects the line (#24);
+  * a size, or the whole part of a price, with more digits than Python converts to an int
+    (`sys.get_int_max_str_digits()`) is rejected (#24);
   * `A` takes exactly 6 fields, `R` exactly 4; timestamp, size are `[0-9]+`; size > 0;
   * side is `B` or `S`; price is `[0-9]+(\\.[0-9]+)?` and > 0;
   * a reduce of an unknown (or already removed) id and an add of a live id are rejected;
@@ -14,17 +17,19 @@ Policy implemented (the one the error-handling issue proposes):
 Rejected messages produce one warning (their 1-based line number) and change nothing.
 
 Left to the implementation, so the tests stay clear of them: how many decimals a price may have
-(#8 asks for a fixed K >= 3 and rejects more; the tests use at most 3), whether other Unicode
-whitespace separates fields (`str.split()` does), and stripping versus rejecting a BOM.
+(#8 asks for a fixed K >= 3 and rejects more; the tests use at most 3), and stripping versus
+rejecting a BOM.
 """
 
 import re
+import sys
 from dataclasses import dataclass
 from decimal import MAX_PREC, ROUND_HALF_UP, Decimal, Inexact, localcontext
 
 BOM = chr(0xFEFF)  # a UTF-8 byte order mark, decoded
 DIGITS = re.compile(r"[0-9]+")
 PRICE = re.compile(r"[0-9]+(\.[0-9]+)?")
+OTHER_WHITESPACE = re.compile(r"[^\S \t]")
 
 
 @dataclass
@@ -44,8 +49,13 @@ class OracleResult:
         return "".join(f"{line}\n" for line in self.lines)
 
 
+def _too_many_digits(digits: str) -> bool:
+    limit = sys.get_int_max_str_digits()  # 0 means no limit
+    return limit > 0 and len(digits) > limit
+
+
 def _positive_int(token: str) -> int | None:
-    if DIGITS.fullmatch(token) and int(token) > 0:
+    if DIGITS.fullmatch(token) and not _too_many_digits(token) and int(token) > 0:
         return int(token)
     return None
 
@@ -94,7 +104,11 @@ def _oracle(text: str, target: int) -> OracleResult:
     rejected: list[int] = []
     for number, raw in enumerate(raw_lines, start=1):
         line = raw.removeprefix(BOM) if number == 1 else raw
-        fields = re.split(r"[ \t]+", line.strip(" \t\r"))
+        line = line.strip(" \t\r")
+        if OTHER_WHITESPACE.search(line):
+            rejected.append(number)
+            continue
+        fields = re.split(r"[ \t]+", line)
         timestamp = fields[0]
         if not DIGITS.fullmatch(timestamp):
             rejected.append(number)
@@ -106,6 +120,7 @@ def _oracle(text: str, target: int) -> OracleResult:
                 side not in ("B", "S")
                 or size is None
                 or not PRICE.fullmatch(price_text)
+                or _too_many_digits(price_text.partition(".")[0])
                 or Decimal(price_text) <= 0
                 or order_id in book
             ):
