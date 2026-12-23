@@ -1,6 +1,7 @@
 """Command line layer: parse the message log from a stream and print the core's updates."""
 
 import re
+from dataclasses import dataclass
 from typing import TextIO
 
 from book_analyzer.book import (
@@ -16,7 +17,7 @@ from book_analyzer.book import (
     cents,
 )
 
-__all__ = ["MessageError", "format_update", "parse_line", "parse_price", "run"]
+__all__ = ["Counts", "MessageError", "format_update", "parse_line", "parse_price", "run"]
 
 _DIGITS = re.compile(r"[0-9]+")
 _SEPARATOR = re.compile(r"[ \t]+")
@@ -91,15 +92,45 @@ def format_update(update: Update) -> str:
     return f"{update.timestamp} {update.side} {format_total(update.total)}\n"
 
 
-def run(input_file: TextIO, output_file: TextIO, error_file: TextIO, target_size: int) -> None:
-    """Process input_file: changed totals go to output_file, warnings to error_file."""
+@dataclass(frozen=True, slots=True)
+class Counts:
+    """How many messages (input lines) `run` read, and how many of them it rejected."""
+
+    messages: int
+    rejected: int
+
+
+def run(
+    input_file: TextIO,
+    output_file: TextIO,
+    error_file: TextIO,
+    target_size: int,
+    max_warnings: int | None = None,
+) -> Counts:
+    """Process input_file: changed totals go to output_file, warnings to error_file.
+
+    Each rejected message gets a warning, up to `max_warnings` of them (None: no limit). If any
+    message was rejected, one summary line with the exact count ends error_file (#14).
+    """
     book = Book(target_size=target_size)
+    line_number = rejected = 0
     for line_number, line in enumerate(input_file, start=1):  # one line at a time (#12)
         text = line.removeprefix(_BOM) if line_number == 1 else line
         try:
             updates = book.apply(parse_line(text))
         except MessageError as error:
-            error_file.write(f"warning: line {line_number}: {error}: {line.rstrip(chr(10))!r}\n")
+            rejected += 1
+            if max_warnings is None or rejected <= max_warnings:
+                raw = line.rstrip("\n")
+                error_file.write(f"warning: line {line_number}: {error}: {raw!r}\n")
             continue
         for update in updates:
             output_file.write(format_update(update))
+    if rejected:
+        error_file.write(_summary(rejected, line_number, max_warnings))
+    return Counts(messages=line_number, rejected=rejected)
+
+
+def _summary(rejected: int, messages: int, max_warnings: int | None) -> str:
+    shown = "" if max_warnings is None or rejected <= max_warnings else f", {max_warnings} shown"
+    return f"book-analyzer: rejected {rejected} of {messages} messages{shown}\n"

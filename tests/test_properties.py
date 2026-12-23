@@ -162,6 +162,7 @@ def test_stream_output_matches_oracle(lines: list[str], target: int) -> None:
 
 RESULT_LINE = re.compile(r"[0-9]+ [BS] ([0-9]+\.[0-9]{2}|NA)")
 WARNING_LINE = re.compile(r"warning: line ([0-9]+): .+")
+SUMMARY_LINE = re.compile(r"book-analyzer: rejected ([0-9]+) of ([0-9]+) messages")
 valid_lines = st.sampled_from(
     ["1 A a S 1.00 5", "2 A b B 0.90 5", "3 R a 2", "4 R b 9", "5 A a S 1.10 1", "6 R zz 1"]
 )
@@ -173,8 +174,13 @@ def test_arbitrary_lines_never_crash(lines: list[str], target: int) -> None:
     """Any input: no exception, well-formed results, one warning per rejected line (#9)."""
     result = run_in_process("".join(f"{line}\n" for line in lines), target)
     assert all(RESULT_LINE.fullmatch(line) for line in result.stdout.splitlines())
+    *warning_lines, summary = result.stderr.splitlines() or [""]
+    if summary:  # one summary line ends stderr when anything was rejected (#14)
+        counts = SUMMARY_LINE.fullmatch(summary)
+        assert counts is not None, summary
+        assert (int(counts.group(1)), int(counts.group(2))) == (len(warning_lines), len(lines))
     warned = []
-    for line in result.stderr.splitlines():
+    for line in warning_lines:
         match = WARNING_LINE.fullmatch(line)
         assert match is not None, line
         warned.append(int(match.group(1)))
