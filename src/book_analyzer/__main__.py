@@ -1,24 +1,89 @@
-"""Run the book analyzer: `python -m book_analyzer TARGET_SIZE < messages`."""
+"""Run the book analyzer: `book-analyzer TARGET_SIZE < messages`.
 
+Exit status: 0 when all input was processed, 2 for a usage error, 130 when interrupted (Ctrl-C)
+and 141 when the reader of standard output went away (`book-analyzer 1 < log | head`).
+"""
+
+import argparse
 import io
+import os
 import sys
 from collections.abc import Sequence
+from contextlib import suppress
+from typing import Final, NoReturn, TextIO
 
 from book_analyzer.cli import run
 
+EXIT_OK: Final = 0
+EXIT_USAGE: Final = 2
+EXIT_INTERRUPTED: Final = 130  # 128 + SIGINT
+EXIT_BROKEN_PIPE: Final = 141  # 128 + SIGPIPE
 
-def entry(argv: Sequence[str] | None = None) -> None:
-    """Parse the target size from argv (default: sys.argv[1:]) and process stdin."""
-    args = sys.argv[1:] if argv is None else argv
+
+def target_size(text: str) -> int:
+    """A positive integer in ASCII digits: no sign, spaces, underscores or other digits."""
+    if not (text.isascii() and text.isdigit()) or int(text) < 1:
+        raise argparse.ArgumentTypeError(f"must be a positive integer, not {text!r}")
+    return int(text)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="book-analyzer",
+        description=(
+            "Read a limit order book message log on stdin and print the expense of buying and "
+            "the income from selling TARGET_SIZE shares whenever either changes."
+        ),
+    )
+    parser.add_argument(
+        "target_size",
+        metavar="TARGET_SIZE",
+        type=target_size,
+        help="number of shares to price, a positive integer",
+    )
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Parse argv (default: sys.argv[1:]), process stdin, and return the exit status."""
+    try:
+        args = build_parser().parse_args(argv)
+    except SystemExit as stop:  # argparse has printed --help, or a usage error on stderr
+        return EXIT_USAGE if stop.code else EXIT_OK
     if isinstance(sys.stdin, io.TextIOWrapper):
         # Undecodable bytes become per-line warnings instead of aborting the run.
         sys.stdin.reconfigure(errors="surrogateescape")
-    run(
-        input_file=sys.stdin,
-        output_file=sys.stdout,
-        error_file=sys.stderr,
-        target_size=int(args[0]),
-    )
+    try:
+        run(
+            input_file=sys.stdin,
+            output_file=sys.stdout,
+            error_file=sys.stderr,
+            target_size=args.target_size,
+        )
+        sys.stdout.flush()
+    except BrokenPipeError:
+        _discard_output(sys.stdout, sys.stderr)
+        return EXIT_BROKEN_PIPE
+    except KeyboardInterrupt:
+        return EXIT_INTERRUPTED
+    return EXIT_OK
+
+
+def _discard_output(*streams: TextIO) -> None:
+    """Point the streams at /dev/null, so flushing them at exit cannot fail on a closed pipe."""
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    try:
+        for stream in streams:
+            # A stream without a usable file descriptor (StringIO, closed, None) is left alone.
+            with suppress(OSError, ValueError, AttributeError):
+                os.dup2(devnull, stream.fileno())
+    finally:
+        os.close(devnull)
+
+
+def entry() -> NoReturn:
+    """The console script: exit with the status that main() returns."""
+    sys.exit(main())
 
 
 if __name__ == "__main__":
