@@ -204,18 +204,21 @@ Each rejected line gives exactly one warning on stderr, for example:
 warning: line 3: unknown order id 'zz': '3 R zz 1'
 ```
 
-Data model: a `Book` keeps two dicts from order id to `Order`, one for bids and one for asks.
-Timestamps and ids are kept as strings and sizes as ints.
+Data model: a `Book` keeps one dict from order id to `Order` (side, price, remaining size), and
+for each side a `Levels`: a dict from price to the shares resting at that price, plus the list of
+those prices kept sorted with `bisect`. Bid prices are stored negated, so both sides list the
+best price first. Timestamps and ids are kept as strings and sizes as ints.
 
 Money is exact. A price is an ASCII decimal (`[0-9]+(\.[0-9]{1,6})?`, so up to six decimals; no
 sign, exponent, underscores or other digits) parsed straight into an integer number of
 millionths, never through a float. Totals are exact integers in the same unit, rounded half up to
 cents only when printed (`2.675` prints as `2.68`), so totals of any size stay exact.
 
-Totals: `get_expense` and `get_income` sort the relevant side by price (ascending for asks,
-descending for bids) and accumulate `size * price` until `TARGET_SIZE` shares are covered, taking
-only part of the last level if needed. `apply` computes both totals before and after the change
-and reports a side only if its printed (rounded) total differs. With prices of more than two
+Totals: `get_expense` and `get_income` walk the relevant side's levels from the best price and
+accumulate `shares * price` until `TARGET_SIZE` shares are covered, taking only part of the last
+level if needed. A message changes one side of the book, so `apply` recomputes only that side's
+total and reports it only if its printed (rounded) value differs from the one it last reported
+for that side. With prices of more than two
 decimals two exact totals can round to the same cents; no line is printed for such a change, so
 a side never prints the same value twice in a row.
 
@@ -225,45 +228,48 @@ orders.
 ### Design questions
 
 **Why Python?** It keeps the code short and readable, and the standard library covers everything
-the tool needs. The cost is speed: on the 1.19M-message reference log a target size takes roughly
-a minute of CPU. That is fast enough for the provided data, which spans about 12 hours of market
-time.
+the tool needs. The cost is speed: on the 1.19M-message reference log a target size takes 4 to
+12 seconds of CPU (about 3 to 10 µs a message). That is far faster than the provided data
+arrives: it spans about 12 hours of market time, with at most about 2,000 messages in any one
+second.
 
 **How was the implementation chosen?** The first version stored each side as a dict from order id
 to order, and sorted a side whenever it needed a total. A version that kept a single ordered list
 of orders was tried and was slower on a sample of the reference log. `bisect` and `heapq` were
 considered but not tried at first. A heap is a poor fit because reduces remove orders from
-anywhere in the book, not only the best price. Later changes kept the design and fixed its
-defects:
+anywhere in the book, not only the best price. Later changes fixed its defects:
 
 - fully reduced orders are deleted (#7);
 - money is exact integers (#8);
 - every message is validated (#9).
 
-A profile of the reference log points to the next step: a price-level book that keeps each side's
-levels sorted with `bisect` and recomputes only the side a message touches (#10). The profile shows
-about 200 live orders, at most 71 bid and 94 ask price levels, and 99.5% of reduces removing their
-order.
+A profile of the reference log then showed the four sorts per message dominating, with about 200
+live orders, at most 71 bid and 94 ask price levels, and 99.5% of reduces removing their order.
+So #10 replaced the sorts with the price-level book described above, which recomputes only the
+side a message touches: about 70 s of CPU per target size became 4 to 12 s, with byte-identical
+output. A plain sorted list of levels was chosen over a heap (which needs lazy deletion and still
+needs a walk from the top) and over third-party sorted containers (the tool uses only the
+standard library, and with under 100 levels a list is fast). Skipping the recompute when the
+touched level lies beyond the levels the target needs was measured and left out: it saved 16% of
+CPU at target size 10000 and nothing at 1 or 200.
 
 **How does it scale with the target size?** Only through the accumulation loop, which walks levels
 from the best price until `TARGET_SIZE` shares are covered. On the reference log that loop visits
-about 1 level on average at target size 1, 1.3 at 200 and 37 at 10000. The sorts below cost the
-same at every target size, so they dominate.
+about 1 level on average at target size 1, 1.3 at 200 and 37 at 10000, which is why the full
+log takes 4.1 s of CPU at target size 1, 4.6 s at 200 and 12.4 s at 10000.
 
-**How does it scale with the number of orders?** Each message calls `get_expense` and `get_income`
-twice, before and after the change. That is four full sorts of a side per message, so a message
-costs O(n log n) in the number of resting orders n, and a log of m messages costs O(m n log n).
-Memory is O(n) in resting orders: input is read one line at a time, so it does not grow with the
-length of the log (#12). With a
-price-level book (#10) a message would cost O(log L) to find its level among L levels, plus the
-levels walked for the touched side.
+**How does it scale with the number of orders?** Finding an order by id is a dict lookup, O(1),
+and so is changing the shares at an existing level. A new or emptied level costs an O(log L)
+search plus an O(L) list shift among the L levels of its side. Nothing else depends on the number
+of resting orders: at a fixed number of levels, 100 times as many resting orders cost the same per
+message, which a test checks. Memory is O(n + L) for n resting orders, and input is read one line
+at a time, so it does not grow with the length of the log (#12).
 
 ## Known issues
 
 The test suite pins each of these with a strict `xfail`, which fails once the defect is fixed so
 the marker has to be removed.
 
-- Each message sorts a side of the book four times, so it costs O(n log n) in resting orders. (#10)
 - Rejected messages are not counted, and there is no strict exit status for them. (#14)
 
 ## Development
@@ -305,8 +311,8 @@ BOOK_ANALYZER_DATA=/path/to/data BOOK_ANALYZER_DATA_LINES=10000 uv run pytest te
 
 `BOOK_ANALYZER_DATA_LINES` limits the input to its first N lines, extended to the end of the
 last line's timestamp so that no message is split from its timestamp, and compares against the
-reference lines up to that timestamp. The default is the whole file (1.19M messages), about a minute of
-CPU per target size.
+reference lines up to that timestamp. The default is the whole file (1.19M messages), 5 to 15
+seconds of CPU per target size.
 
 Current status: on the whole file, target sizes 1, 200 and 10000 all match byte for byte, with
 nothing written to stderr. The test asserts exact equality and is not marked xfail, since it is

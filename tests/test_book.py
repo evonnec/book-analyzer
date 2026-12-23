@@ -5,9 +5,13 @@ and totals are compared exactly with `price(...)`, so the tests hold whether the
 floats (today) or exact integers (#8). Every amount here is exact in binary as well.
 """
 
+import time
+
+import pytest
 from system_api import price
 
 from book_analyzer import AddMessage, Book, ReduceMessage, Side, Update
+from book_analyzer.book import Levels
 
 BUY, SELL = Side.BUY, Side.SELL
 
@@ -185,3 +189,100 @@ class TestApply:
     def test_reduce_outside_fill_is_silent(self) -> None:
         book = make_book(1, ("a", SELL, "1", 1), ("b", SELL, "9", 5))
         assert book.apply(ReduceMessage("11", "b", 2)) == ()
+
+
+class TestLevels:
+    """Shares are aggregated by price level, best price first on both sides (#10)."""
+
+    def test_orders_at_one_price_share_a_level(self) -> None:
+        asks = Levels(highest_first=False)
+        asks.add(price("1"), 2)
+        asks.add(price("1"), 3)
+        assert len(asks) == 1
+        assert asks.fill(5) == price("5")
+        assert asks.fill(6) is None
+
+    def test_partial_remove_keeps_the_level(self) -> None:
+        asks = Levels(highest_first=False)
+        asks.add(price("1"), 2)
+        asks.add(price("1"), 3)
+        asks.remove(price("1"), 2)
+        assert len(asks) == 1
+        assert asks.fill(3) == price("3")
+
+    def test_removing_the_last_shares_deletes_the_level(self) -> None:
+        asks = Levels(highest_first=False)
+        asks.add(price("1"), 2)
+        asks.add(price("2"), 1)
+        asks.remove(price("1"), 2)
+        assert len(asks) == 1
+        assert asks.fill(1) == price("2")
+
+    def test_asks_fill_lowest_price_first(self) -> None:
+        asks = Levels(highest_first=False)
+        for text in ("3", "1", "2"):
+            asks.add(price(text), 1)
+        assert asks.fill(2) == price("3")  # 1 + 2
+
+    def test_bids_fill_highest_price_first(self) -> None:
+        bids = Levels(highest_first=True)
+        for text in ("3", "1", "2"):
+            bids.add(price(text), 1)
+        assert bids.fill(2) == price("5")  # 3 + 2
+
+    def test_fill_takes_part_of_the_last_level(self) -> None:
+        bids = Levels(highest_first=True)
+        bids.add(price("2"), 1)
+        bids.add(price("1"), 10)
+        assert bids.fill(3) == price("4")  # 1 @ 2 + 2 @ 1
+
+
+class TestOnlyTheTouchedSideIsRecomputed:
+    @pytest.mark.parametrize(
+        ("message", "touched"),
+        [
+            (AddMessage("1", "x", SELL, price("1"), 1), "asks"),
+            (AddMessage("1", "x", BUY, price("1"), 1), "bids"),
+            (ReduceMessage("1", "a", 1), "asks"),
+            (ReduceMessage("1", "b", 1), "bids"),
+        ],
+    )
+    def test_one_fill_per_message(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        message: AddMessage | ReduceMessage,
+        touched: str,
+    ) -> None:
+        book = make_book(1, ("a", SELL, "2", 2), ("b", BUY, "1", 2))
+        sides = {id(book._asks): "asks", id(book._bids): "bids"}
+        filled: list[str] = []
+        fill = Levels.fill
+
+        def counting_fill(levels: Levels, target_size: int) -> int | None:
+            filled.append(sides[id(levels)])
+            return fill(levels, target_size)
+
+        monkeypatch.setattr(Levels, "fill", counting_fill)
+        book.apply(message)
+        assert filled == [touched]
+
+
+def seconds_per_message(resting: int, levels: int = 50, messages: int = 2000) -> float:
+    """CPU seconds per message for adds and removes on a book of `resting` orders."""
+    book = Book(target_size=10)
+    for i in range(resting):
+        cents = 100 + i % levels
+        book.apply(AddMessage("0", f"r{i}", SELL, price(f"{cents // 100}.{cents % 100:02d}"), 1))
+    best = float("inf")
+    for _ in range(5):
+        start = time.process_time()
+        for _ in range(messages):
+            book.apply(AddMessage("1", "t", SELL, price("1.25"), 1))
+            book.apply(ReduceMessage("2", "t", 1))
+        best = min(best, time.process_time() - start)
+    return best / (2 * messages)
+
+
+def test_cost_per_message_does_not_grow_with_resting_orders() -> None:
+    """At a fixed number of levels, 100x the resting orders costs about the same per message."""
+    assert seconds_per_message(10_000) <= 2 * seconds_per_message(100)
