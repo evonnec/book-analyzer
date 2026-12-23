@@ -55,6 +55,7 @@ line-ending = "lf"
 
 [tool.mypy]
 python_version = "3.15"
+files = ["src", "tests", "benchmarks"]
 strict = true
 mypy_path = "src"
 
