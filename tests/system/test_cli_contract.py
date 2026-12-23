@@ -13,7 +13,6 @@ import tomllib
 from pathlib import Path
 
 import pytest
-from system_cases import xfail
 from system_gen import cents
 from system_run import SRC, Child, child_env, run_subprocess
 
@@ -153,7 +152,6 @@ class TestQuietShutdown:
 class TestRejectedMessageReporting:
     BAD_LOG = "bad\nworse\n1 A a S 1.00 1\n"
 
-    @xfail("#14", "no summary of rejected messages")
     def test_summary_counts_rejected_messages(self) -> None:
         result = run_subprocess(["1"], self.BAD_LOG)
         assert result.returncode == 0
@@ -165,17 +163,22 @@ class TestRejectedMessageReporting:
         assert re.search(r"\b2\b", summary)
         assert len(result.warning_lines) == 2  # the summary itself names no line number
 
+    def test_max_warnings_caps_the_warnings_not_the_count(self) -> None:
+        result = run_subprocess(["--max-warnings", "1", "1"], self.BAD_LOG)
+        assert result.returncode == 0
+        assert result.stdout == "1 B 1.00\n"
+        assert len(result.warning_lines) == 1
+        assert result.stderr.splitlines()[-1] == "book-analyzer: rejected 2 of 3 messages, 1 shown"
+
     def test_no_summary_on_clean_input(self) -> None:
         result = run_subprocess(["1"], ONE_ORDER)
         assert result.stderr == ""
 
-    @xfail("#14", "there is no --strict")
     def test_strict_exits_one_after_processing_everything(self) -> None:
         result = run_subprocess(["--strict", "1"], self.BAD_LOG)
         assert result.returncode == 1
         assert result.stdout == "1 B 1.00\n"
 
-    @xfail("#14", "there is no --strict")
     def test_strict_on_clean_input_exits_zero(self) -> None:
         result = run_subprocess(["--strict", "1"], ONE_ORDER)
         assert (result.returncode, result.stdout, result.stderr) == (0, "1 B 1.00\n", "")

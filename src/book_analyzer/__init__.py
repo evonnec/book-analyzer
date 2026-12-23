@@ -11,11 +11,12 @@ from book_analyzer.book import (
     Total,
     Update,
 )
-from book_analyzer.cli import run
+from book_analyzer.cli import Counts, run
 
 __all__ = [
     "AddMessage",
     "Book",
+    "Counts",
     "Message",
     "MessageError",
     "Order",

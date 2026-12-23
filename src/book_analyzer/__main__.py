@@ -1,7 +1,8 @@
 """Run the book analyzer: `book-analyzer TARGET_SIZE < messages`.
 
-Exit status: 0 when all input was processed, 2 for a usage error, 130 when interrupted (Ctrl-C)
-and 141 when the reader of standard output went away (`book-analyzer 1 < log | head`).
+Exit status: 0 when all input was processed, 1 when it was but --strict is set and a message was
+rejected, 2 for a usage error, 130 when interrupted (Ctrl-C) and 141 when the reader of standard
+output went away (`book-analyzer 1 < log | head`).
 """
 
 import argparse
@@ -15,6 +16,7 @@ from typing import Final, NoReturn, TextIO
 from book_analyzer.cli import run
 
 EXIT_OK: Final = 0
+EXIT_REJECTED: Final = 1  # --strict, and at least one message was rejected
 EXIT_USAGE: Final = 2
 EXIT_INTERRUPTED: Final = 130  # 128 + SIGINT
 EXIT_BROKEN_PIPE: Final = 141  # 128 + SIGPIPE
@@ -24,6 +26,13 @@ def target_size(text: str) -> int:
     """A positive integer in ASCII digits: no sign, spaces, underscores or other digits."""
     if not (text.isascii() and text.isdigit()) or int(text) < 1:
         raise argparse.ArgumentTypeError(f"must be a positive integer, not {text!r}")
+    return int(text)
+
+
+def warning_limit(text: str) -> int:
+    """A count of warnings: an integer in ASCII digits, 0 or more."""
+    if not (text.isascii() and text.isdigit()):
+        raise argparse.ArgumentTypeError(f"must be a whole number, not {text!r}")
     return int(text)
 
 
@@ -47,6 +56,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="write each result line as soon as it is known, for a live feed "
         "(by default results are buffered, which is faster)",
     )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="exit with status 1 if any message was rejected (all input is still processed)",
+    )
+    parser.add_argument(
+        "--max-warnings",
+        metavar="N",
+        type=warning_limit,
+        help="print at most N per-line warnings; the summary still counts every rejected message",
+    )
     return parser
 
 
@@ -62,11 +82,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.line_buffered and isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(line_buffering=True)
     try:
-        run(
+        counts = run(
             input_file=sys.stdin,
             output_file=sys.stdout,
             error_file=sys.stderr,
             target_size=args.target_size,
+            max_warnings=args.max_warnings,
         )
         sys.stdout.flush()
     except BrokenPipeError:
@@ -74,7 +95,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_BROKEN_PIPE
     except KeyboardInterrupt:
         return EXIT_INTERRUPTED
-    return EXIT_OK
+    return EXIT_REJECTED if args.strict and counts.rejected else EXIT_OK
 
 
 def _discard_output(*streams: TextIO) -> None:

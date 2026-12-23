@@ -14,6 +14,7 @@ from book_analyzer.__main__ import (
     EXIT_BROKEN_PIPE,
     EXIT_INTERRUPTED,
     EXIT_OK,
+    EXIT_REJECTED,
     EXIT_USAGE,
     entry,
     main,
@@ -76,14 +77,35 @@ class TestMainInProcess:
         assert main(["0"]) == EXIT_USAGE
         out, err = capsys.readouterr()
         assert out == ""
-        assert err.startswith("usage: book-analyzer [-h] [--line-buffered] TARGET_SIZE\n")
+        assert err.startswith("usage: book-analyzer [-h]")
         assert "must be a positive integer, not '0'" in err
 
     def test_help(self, capsys: pytest.CaptureFixture[str]) -> None:
         assert main(["--help"]) == EXIT_OK
         out, err = capsys.readouterr()
-        assert out.startswith("usage: book-analyzer [-h] [--line-buffered] TARGET_SIZE\n")
+        assert out.startswith("usage: book-analyzer [-h]")
+        assert "TARGET_SIZE" in out
         assert err == ""
+
+    @pytest.mark.parametrize(("flags", "status"), [([], EXIT_OK), (["--strict"], EXIT_REJECTED)])
+    def test_strict(self, monkeypatch: pytest.MonkeyPatch, flags: list[str], status: int) -> None:
+        monkeypatch.setattr(sys, "stdin", stdin_of("bad\n1 A a S 1.00 1\n"))
+        monkeypatch.setattr(sys, "stdout", StringIO())
+        monkeypatch.setattr(sys, "stderr", StringIO())
+        assert main([*flags, "1"]) == status
+
+    def test_max_warnings_reaches_run(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        stderr = StringIO()
+        monkeypatch.setattr(sys, "stdin", stdin_of("bad\nworse\n"))
+        monkeypatch.setattr(sys, "stdout", StringIO())
+        monkeypatch.setattr(sys, "stderr", stderr)
+        assert main(["--max-warnings", "0", "1"]) == EXIT_OK
+        assert stderr.getvalue() == "book-analyzer: rejected 2 of 2 messages, 0 shown\n"
+
+    @pytest.mark.parametrize("text", ["-1", "+1", "1.5", "", "two"])
+    def test_invalid_max_warnings(self, capsys: pytest.CaptureFixture[str], text: str) -> None:
+        assert main(["--max-warnings", text, "1"]) == EXIT_USAGE
+        assert "must be a whole number" in capsys.readouterr().err
 
     def test_interrupt(self, monkeypatch: pytest.MonkeyPatch) -> None:
         def interrupted(**kwargs: object) -> None:

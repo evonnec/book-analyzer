@@ -71,6 +71,8 @@ the fix order: each step flips exactly the xfails tagged with its issue and brea
 | #12 | 2 | a result line arrives before stdin is closed (with `--line-buffered`) |
 | #14 | 3 | rejected-message summary and `--strict` |
 
+All of these fixes have landed, so no xfails remain.
+
 The CLI tests use what the issues specify: usage errors exit 2 with a usage message (#11),
 `--line-buffered` (#12) and `--strict` exiting 1 (#14). Where an issue leaves a detail open the
 tests accept the alternatives: exit status 141 or death by SIGPIPE, 130 or death by SIGINT

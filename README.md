@@ -159,6 +159,7 @@ ASCII digits; anything else (a sign, a decimal point, `0`) is a usage error.
 | Status | Meaning |
 |---|---|
 | `0` | All input was processed. Rejected messages only produce warnings on stderr. |
+| `1` | All input was processed, but `--strict` was given and at least one message was rejected. |
 | `2` | Usage error: `TARGET_SIZE` is missing or invalid. Nothing is read from stdin. |
 | `130` | Interrupted by Ctrl-C (SIGINT). |
 | `141` | The reader of stdout or stderr went away, as in `book-analyzer 1 < log \| head -1`. |
@@ -198,11 +199,18 @@ Accepted as valid: a reduce by at least the remaining size (it removes the order
 after its order was removed, a crossed book (bid at or above ask; orders are not matched), and
 non-increasing timestamps (the input is promised sorted, and rejecting would desynchronize the
 book). Undecodable bytes are decoded with `surrogateescape`, so they reject only their own line.
-Each rejected line gives exactly one warning on stderr, for example:
+Each rejected line gives exactly one warning on stderr, and if any line was rejected one summary
+line with the exact count ends stderr, for example:
 
 ```
 warning: line 3: unknown order id 'zz': '3 R zz 1'
+book-analyzer: rejected 1 of 20 messages
 ```
+
+The format is stable for `grep`: `warning: line N: <reason>: <raw line>`. On a corrupt feed,
+`--max-warnings N` prints only the first N warnings; the summary still counts every rejected
+message and adds `, N shown`. `--strict` makes any rejected message exit status 1, after all input
+has been processed.
 
 Data model: a `Book` keeps one dict from order id to `Order` (side, price, remaining size), and
 for each side a `Levels`: a dict from price to the shares resting at that price, plus the list of
@@ -265,13 +273,6 @@ of resting orders: at a fixed number of levels, 100 times as many resting orders
 message, which a test checks. Memory is O(n + L) for n resting orders, and input is read one line
 at a time, so it does not grow with the length of the log (#12).
 
-## Known issues
-
-The test suite pins each of these with a strict `xfail`, which fails once the defect is fixed so
-the marker has to be removed.
-
-- Rejected messages are not counted, and there is no strict exit status for them. (#14)
-
 ## Development
 
 ```sh
@@ -297,7 +298,9 @@ modules cannot import each other and shared fixtures live in `tests/conftest.py`
 - `tests/test_benchmark.py`: smoke test of the benchmark generator and runner.
 - `tests/test_reference_data.py`: opt-in, see below.
 
-Strict xfails mark the known issues above. Run `uv run pytest -rx` to list them.
+No test is marked xfail: every known defect has been fixed. A newly found one is pinned with a
+strict xfail whose reason starts with its issue number (see `tests/system/README.md`), and the fix
+removes it. Run `uv run pytest -rx` to list any.
 
 ### Reference data test
 
